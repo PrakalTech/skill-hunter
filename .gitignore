@@ -1,0 +1,10 @@
+# Your own data and working files
+library/
+research/
+tools/
+PLAN.md
+.tmp/
+.claude/
+
+__pycache__/
+*.pyc
