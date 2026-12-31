@@ -9,7 +9,8 @@ const PATHS={
 };
 const ic=n=>`<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
 
-let L, S={fav:[],notes:{},cat:{},cats:null,packs:null}, ui={q:'',tag:'',sort:'mix',clip:false};
+let L={skills:[]}, S={met:[],gone:[],fav:[],notes:{},cat:{},cats:null,packs:null}, ui={q:'',tag:'',sort:'mix',clip:false};
+const isNew=s=>!s.missing&&!S.met.includes(s.id);
 const byId=id=>L.skills.find(s=>s.id===id);
 const cats=()=>S.cats, packs=()=>S.packs, catOf=s=>S.cat[s.id]??s.cat, catName=id=>cats().find(c=>c.id===id)?.name??'No category';
 // One skill, one home: it sits in a pack or in a category, never in both and never in two packs.
@@ -25,14 +26,27 @@ const slug=s=>s.toLowerCase().trim().replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-
 const unique=(base,list)=>{let id=base,n=2;while(list.some(x=>x.id===id))id=`${base}-${n++}`;return id};
 let saveT, saving=Promise.resolve();
 function save(){clearTimeout(saveT);saveT=setTimeout(flush,250)}
-function flush(){clearTimeout(saveT);saveT=0;const body=JSON.stringify(S);saving=saving.then(()=>fetch('/api/state',{method:'PUT',body,keepalive:body.length<6e4})).then(r=>{if(!r.ok)throw 0}).catch(()=>toast('Could not save. Is Skill Hunter still running?'))}
+let base={};   // the library as last read or saved, to tell this page's changes from Claude's or another tab's
+function flush(){clearTimeout(saveT);saveT=0;saving=saving.then(async()=>{const body=JSON.stringify(S),r=await fetch('/api/state',{method:'PUT',body,keepalive:body.length<6e4});
+  if(r.status===409){if(!dlg.open){combine(await r.json());refresh()}save()}else if(!r.ok)throw 0;else{base=JSON.parse(body);base.rev=S.rev=(await r.json()).rev}}).catch(()=>toast('Could not save. Is Skill Hunter still running?'))}
+// Someone else saved too. Start from their copy and put this page's own changes on top.
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function blend(b,m,t){const o=new Map(t);new Set([...b.keys(),...m.keys()]).forEach(k=>{if(!same(b.get(k),m.get(k)))m.has(k)?o.set(k,m.get(k)):o.delete(k)});return o}
+function combine(t){const b=base,m=S,obj=k=>Object.fromEntries(blend(...[b,m,t].map(x=>new Map(Object.entries(x[k]||{}))))),set=k=>[...blend(...[b,m,t].map(x=>new Map((x[k]||[]).map(v=>[v,1])))).keys()],rows=k=>[...blend(...[b,m,t].map(x=>new Map((x[k]||[]).map(v=>[v.id,v])))).values()];
+ const n={...t,notes:obj('notes'),cat:obj('cat'),fav:set('fav'),gone:set('gone'),met:set('met'),cats:rows('cats'),packs:rows('packs'),theme:same(b.theme,m.theme)?t.theme:m.theme};
+ for(const [k,mine] of Object.entries(m.notes)){const was=b.notes?.[k]??'',their=t.notes?.[k]??'';if(mine!==was&&their!==was&&mine!==their&&their.startsWith(was))n.notes[k]=mine+(was?'':'\n')+their.slice(was.length)}   // both added to one remark: keep both
+ base=JSON.parse(JSON.stringify(t));S=n;tidy();if(S.theme!==m.theme)wear(S.theme);
+ const box=$('#note');if(box&&document.activeElement===box&&box.value.trim()!==(S.notes[box.dataset.id]||'')){const [x,y]=[box.selectionStart,box.selectionEnd];box.value=S.notes[box.dataset.id]||'';box.setSelectionRange(x,y)}
+ if(t.last&&t.last.at!==m.last?.at)toast(t.last.text)}
+// Fill in what an older or new library lacks, and keep every skill in one pack at most.
+function tidy(){S={notes:{},cat:{},fav:[],gone:[],...S};S.cats??=L.categories;S.packs??=L.packs;if(!SKINS.some(x=>x[0]===S.theme))S.theme='graphite';const once=new Set;S.packs.forEach(p=>p.skills=p.skills.filter(x=>!once.has(x)&&once.add(x)))}
 addEventListener('pagehide',()=>saveT&&flush());
 let toastT;function toast(m){const t=$('#toast');t.textContent=m;if(t.matches(':popover-open'))t.hidePopover();t.showPopover();t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>{t.classList.remove('on');toastT=setTimeout(()=>t.hidePopover(),220)},2600)}
 async function copy(text,msg){try{await navigator.clipboard.writeText(text)}catch{const a=document.createElement('textarea');a.value=text;(($('#dlg').open&&$('#dlg'))||document.body).append(a);a.select();document.execCommand('copy');a.remove()}toast(msg)}
 
 /* ---------- moving pictures ---------- */
 const ratioOf=o=>o.clip?o.clip.ratio:Covers.ratio(o.id);
-const shot=(o,extra='')=>`<span class="shot" data-shot="${esc(o.id)}" ${o.clip?`data-src="${esc(o.clip.src)}"`:''} style="aspect-ratio:1/${ratioOf(o)};${extra}">${media(o)}<span class="lock"></span></span>`;
+const shot=(o,extra='')=>`<span class="shot" data-shot="${esc(o.id)}" ${o.clip?.src?`data-src="${esc(o.clip.src)}"`:''} style="aspect-ratio:1/${ratioOf(o)};${extra}">${media(o)}<span class="lock"></span></span>`;
 const media=o=>o.clip?`<img src="${esc(o.clip.poster)}" alt="" loading="lazy">`:`<canvas data-cover="${esc(o.cover||o.id)}"></canvas>`;
 const POSTER=1.75, seen=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){seen.unobserve(e.target);paint(e.target,POSTER)}}),{rootMargin:'400px'});
 function paint(cv,t){const w=cv.clientWidth||cv.parentNode.clientWidth;if(!w)return;const px=Math.round(w*Math.min(devicePixelRatio||1,2)),r=Covers.ratio(cv.dataset.cover);if(cv.width!==px||!cv.dataset.ok){cv.width=px;cv.height=Math.round(px*r);cv.dataset.ok=1}Covers.paint(cv,cv.dataset.cover,t)}
@@ -48,7 +62,7 @@ document.addEventListener('focusin',e=>{const c=e.target.closest?.('.card');if(c
 /* ---------- masonry ---------- */
 let feeds=[];
 function card(o){const th=o.skill, s=th?byId(o.skill):o, on=S.fav.includes(o.id), note=!th&&S.notes[o.id];
-  return `<div class="cell"><a class="card" href="#/skill/${enc(s.id)}${th?'/'+enc(o.id):''}">${shot(o)}<div class="cap"><b>${esc(th?o.name:o.id)}</b><span>${esc(th?'Made with '+s.id:o.what)}</span></div></a>${note?`<div class="note-m">${ic('note')}<span>${esc(note.length>110?note.slice(0,110)+'…':note)}</span></div>`:''}${th?'':`<button class="fav" data-act="fav" data-id="${esc(o.id)}" aria-pressed="${on}" aria-label="Favourite ${esc(o.id)}">${ic('star')}</button>`}</div>`}
+  return `<div class="cell${s.missing?' gone':''}"><a class="card" href="#/skill/${enc(s.id)}${th?'/'+enc(o.id):''}">${shot(o)}<div class="cap"><b>${esc(th?o.name:o.id)}${!th&&o.missing?'<em class="pill">Missing</em>':!th&&isNew(o)?'<em class="pill new">New</em>':''}</b><span>${esc(th?'Made with '+s.id:o.what)}</span></div></a>${note?`<div class="note-m">${ic('note')}<span>${esc(note.length>110?note.slice(0,110)+'…':note)}</span></div>`:''}${th?'':`<button class="fav" data-act="fav" data-id="${esc(o.id)}" aria-pressed="${on}" aria-label="Favourite ${esc(o.id)}">${ic('star')}</button>`}</div>`}
 function layout(f,force){const w=f.el.clientWidth;if(!w)return;const n=Math.max(2,Math.floor((w+20)/(innerWidth<821?170:256)));if(f.n===n&&!force)return;f.n=n;const col=(w-20*(n-1))/n,h=Array(n).fill(0),out=Array.from({length:n},()=>[]);
   f.items.forEach(o=>{const i=h.indexOf(Math.min(...h));out[i].push(card(o));h[i]+=col*ratioOf(o)+88+(S.notes[o.id]?50:0)});
   f.el.innerHTML=out.map(c=>`<div>${c.join('')}</div>`).join('');$$('canvas',f.el).forEach(c=>seen.observe(c))}
@@ -79,25 +93,26 @@ function listPage(title,items,{sub='',tools='',isTheme=false,empty}={}){
   const count={};found.forEach(o=>(o.tags||[]).forEach(t=>count[t]=(count[t]||0)+1));
   const tags=Object.entries(count).filter(([t,n])=>n>1||t===ui.tag).sort((x,y)=>y[1]-x[1]).slice(0,14).map(x=>x[0]);
   if(ui.tag)a=a.filter(o=>o.tags?.includes(ui.tag));if(ui.clip&&!isTheme)a=a.filter(o=>o.clip);
-  if(!isTheme)a=ui.sort==='new'?[...a].sort((x,y)=>y.added.localeCompare(x.added)):ui.sort==='az'?[...a].sort((x,y)=>x.id.localeCompare(y.id)):mix([...a]);
+  if(!isTheme)a=ui.sort==='new'?[...a].sort((x,y)=>y.added.localeCompare(x.added)):ui.sort==='az'?[...a].sort((x,y)=>x.id.localeCompare(y.id)):(m=>[...m.filter(isNew),...m.filter(s=>!isNew(s))])(mix([...a]));
   $('#body').innerHTML=`<div class="page"><header class="head"><div><h1>${esc(ui.q?`Results for “${ui.q}”`:title)}</h1><p>${ui.q?`${a.length} in ${esc(title)}`:sub}</p></div><div class="row">${tools}${isTheme||items.length<7&&!ui.q&&!ui.clip?'':`${L.skills.some(s=>s.clip)?`<button class="chip" style="height:36px" data-act="clip" aria-pressed="${ui.clip}">With demo clip</button>`:''}<span class="sel"><select id="sort" aria-label="Sort"><option value="mix">Mixed</option><option value="new">Newest</option><option value="az">A to Z</option></select>${ic('down')}</span>`}</div></header>
   ${tags.length>2&&!isTheme||ui.tag?`<div class="chips">${tags.map(t=>`<button class="chip" data-act="tag" data-id="${esc(t)}" aria-pressed="${t===ui.tag}">${esc(t)}</button>`).join('')}</div>`:''}
   ${a.length?'<div class="feed"></div>':`<div class="empty">${ui.q||ui.tag||ui.clip?`<h2>No skill matches that</h2><p>Try a simpler word, or clear the filters.</p><button class="btn" data-act="clear">Clear filters</button>`:empty||'<h2>Nothing here yet</h2>'}</div>`}</div>`;
   if($('#sort'))$('#sort').value=ui.sort;feed('.feed',a)}
 
-function skillPage(id,tid){const s=byId(id);if(!s)return lost();const th=L.themes.filter(t=>t.skill===id),cur=th.find(t=>t.id===tid)||th.find(t=>t.clip.src===s.clip?.src),o=cur?{...s,id:cur.id,clip:cur.clip}:s;
+function skillPage(id,tid){const s=byId(id);if(!s)return lost();if(isNew(s)){S.met.push(id);save()}const th=L.themes.filter(t=>t.skill===id),cur=th.find(t=>t.id===tid)||th.find(t=>t.clip.src===s.clip?.src),o=cur?{...s,id:cur.id,clip:cur.clip}:s;
   const like=L.skills.filter(x=>x!==s).map(x=>({x,k:x.tags.filter(t=>s.tags.includes(t)).length*2+(catOf(x)===catOf(s)?1:0)})).filter(y=>y.k).sort((a,b)=>b.k-a.k).slice(0,10).map(y=>y.x);
   const say=tid&&cur&&th.length>1?`Use ${id} to make a 10 second video in the ${cur.name} style`:s.prompt, src=L.sources.find(x=>x.id===s.from);
   $('#body').innerHTML=`<div class="page"><div class="skill"><div class="hero"><div class="stage">${shot(o)}</div>
    ${th.length>1?`<nav class="strip" aria-label="Styles this skill can make">${th.map(t=>`<a href="#/skill/${enc(id)}/${enc(t.id)}" ${t===cur?'aria-current="true"':''}><img src="${esc(t.clip.poster)}" alt="">${esc(t.name)}</a>`).join('')}</nav>`:''}</div>
   <div class="info"><header><h1>${esc(id)}</h1><p class="lead">${esc(s.what)}</p></header>
+   ${s.missing?`<div class="notice"><b>This skill is not in its folder any more</b><p>Your remarks are safe. Install it again and this card goes back to normal.</p><button class="btn" data-act="forget" data-id="${esc(id)}">${ic('trash')}Remove card</button></div>`:''}
    <div class="row"><button class="btn pri" data-act="copy">${ic('copy')}Copy prompt</button><button class="btn" data-act="fav" data-id="${esc(id)}" aria-pressed="${S.fav.includes(id)}">${ic('star')}<span>Favourite</span></button><button class="btn" data-act="topack" data-id="${esc(id)}">${ic('pack')}Move to pack</button></div>
    <section><h3><label for="note">Your remarks</label></h3><textarea id="note" data-id="${esc(id)}" placeholder="Why did you save this? Where did you use it?">${esc(S.notes[id]||'')}</textarea></section>
    <section><h3>Try saying</h3><div class="prompt"><p id="say">${esc(say)}</p></div></section>
    ${s.when.length?`<section><h3>Use it when</h3><ul class="uses">${s.when.map(w=>`<li>${esc(w)}</li>`).join('')}</ul></section>`:s.about?`<section><h3>About</h3><p class="soft">${esc(s.about)}</p></section>`:''}
    <section><h3>Details</h3><dl class="facts"><dt style="align-self:center">Kept in</dt><dd><span class="sel"><select id="cat" data-id="${esc(id)}" aria-label="Kept in"><optgroup label="Categories">${cats().map(c=>`<option value="cat:${esc(c.id)}">${esc(c.name)}</option>`).join('')}<option value="cat:none">No category</option><option value="+">New category…</option></optgroup>${packs().length?`<optgroup label="Skill packs">${packs().map(p=>`<option value="pack:${esc(p.id)}">${esc(p.name)}</option>`).join('')}</optgroup>`:''}</select>${ic('down')}</span></dd>
     ${s.tags.length?`<dt>Tags</dt><dd>${s.tags.map(esc).join(', ')}</dd>`:''}
-    <dt>Source</dt><dd>${s.source?`<a href="${esc(s.source)}" target="_blank" rel="noopener">${esc(s.source.replace('https://github.com/',''))}</a>`:'<span class="mute">Not recorded</span>'}</dd><dt>Added</dt><dd>${new Date(s.added+'T00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</dd><dt>Found in</dt><dd>${esc(src?.name)}</dd><dt>Picture</dt><dd>${o.clip?'Demo clip':'Drawn cover, no demo clip yet'}</dd></dl></section>
+    <dt>Source</dt><dd>${s.source?`<a href="${esc(s.source)}" target="_blank" rel="noopener">${esc(s.source.replace('https://github.com/',''))}</a>`:'<span class="mute">Not recorded</span>'}</dd><dt>Added</dt><dd>${new Date(s.added+'T00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</dd><dt>${s.missing?'Was in':'Found in'}</dt><dd>${esc(src?.name)}</dd><dt>Picture</dt><dd>${o.clip?(o.clip.src?'Demo clip':'Demo picture'):'Drawn cover, no demo clip yet'}</dd></dl></section>
   </div></div>${like.length?'<section class="sect"><h2>Similar skills</h2><div class="feed"></div></section>':''}</div>`;
   $('#cat').value=homeKey(s);fit();const h=hero();if($('canvas',h))paint($('canvas',h),POSTER);play(h);feed('.sect .feed',like);$('.strip [aria-current]')?.scrollIntoView({block:'nearest',inline:'center'})}
 // Fit the hero inside its stage whatever the clip's shape.
@@ -112,13 +127,15 @@ function packPage(id){const p=packs().find(x=>x.id===id);if(!p)return lost();lis
 
 const SAY=['Install this skill and save it in Skill Hunter under Motion graphics. I will use it for tournament intros.','Find me a skill for lower thirds, then store it in Skill Hunter with a demo.','Make a new category called Discord bots in Skill Hunter.','Which of my skills can make a vertical reel?'];
 const CAN=[['Add a skill','with its category, purpose and your note'],['Make a category','when none of yours fits'],['Attach a demo','a short clip or picture of the result'],['Find a skill','by what you want to make'],['Build a pack','ready to send to a friend']];
-function claudePage(){$('#body').innerHTML=`<div class="page"><header class="head"><div><h1>Claude connector</h1><p>Lets Claude add to this library while you work, so you never have to stop and file a skill yourself</p></div><span class="soon" style="background:var(--raised)">Not connected yet</span></header><div class="two">
+function claudePage(){$('#body').innerHTML=`<div class="page"><header class="head"><div><h1>Claude connector</h1><p>Lets Claude add to this library while you work, so you never have to stop and file a skill yourself</p></div><span class="soon" style="background:var(--raised)">${L.connector.seen?`Connected. Last opened by Claude ${new Date(L.connector.seen*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}`:'Not connected yet'}</span></header><div class="two">
   <section class="panel"><h2>What to say</h2><p>In Claude Code, in your own words</p><div style="display:grid;gap:8px">${SAY.map((t,i)=>`<div class="prompt"><p>${esc(t)}</p><button class="btn sq" data-act="say" data-id="${i}" aria-label="Copy this sentence">${ic('copy')}</button></div>`).join('')}</div></section>
-  <section class="panel"><h2>What Claude can do here</h2><p>It can add and edit, but never delete a skill</p><ul class="list">${CAN.map(([a,b])=>`<li><div><b>${a}</b><br><span class="soft">${b}</span></div></li>`).join('')}</ul></section></div></div>`}
+  <section class="panel"><h2>What Claude can do here</h2><p>It can add and change, but never delete a skill or a remark by itself</p><ul class="list">${CAN.map(([a,b])=>`<li><div><b>${a}</b><br><span class="soft">${b}</span></div></li>`).join('')}</ul></section></div>
+  <section class="panel" style="margin-top:20px"><h2>${L.connector.seen?'Connect another Claude':'Connect it'}</h2><p>Do this once, then start a new Claude session. Your library stays on this PC, and Claude reads your cards and notes when it uses it</p><div style="display:grid;gap:8px">${['Paste this into Claude Code','Or run this command yourself'].map((t,i)=>`<div class="prompt"><p><b>${t}</b><br><span class="soft" style="overflow-wrap:anywhere">${esc(setup(i))}</span></p><button class="btn sq" data-act="setup" data-id="${i}" aria-label="Copy: ${t}">${ic('copy')}</button></div>`).join('')}</div></section></div>`}
+const setup=i=>{const cmd=`claude mcp add --scope user skill-hunter -- "${L.connector.python}" "${L.connector.file}"`;return +i?cmd:`Add my Skill Hunter connector so it works in all my projects. It is a local stdio MCP server, added at user scope: ${cmd}`};
 function settingsPage(){$('#body').innerHTML=`<div class="page"><header class="head"><h1>Settings</h1></header><div class="two set"><div>
   <section class="panel"><h2>App theme</h2><p>Changes the app only. Your demo clips keep their own colours</p>${skins()}</section>
-  <section class="panel"><h2>Skill folders</h2><p>Skill Hunter only reads these, it never changes them</p><ul class="list">${L.sources.map(s=>`<li><div><b>${esc(s.name)}</b><br><code>${esc(s.path)}</code></div><span class="num soft">${s.count}</span></li>`).join('')}</ul><button class="btn" style="margin-top:8px" data-act="soon">${ic('plus')}Add folder</button></section>
-  <section class="panel"><h2>Updates</h2><p>New versions will come from GitHub</p><div class="row"><span>Version 0.1.0</span><button class="btn" data-act="soon">Check for updates</button></div></section>
+  <section class="panel"><h2>Skill folders</h2><p>Checked every few seconds, so new skills show up by themselves. Skill Hunter only reads these folders</p><ul class="list">${L.sources.map(s=>`<li><div><b>${esc(s.name)}</b><br><code>${esc(s.path)}</code></div><span class="num soft">${s.found?s.count:'Not found'}</span></li>`).join('')}</ul><button class="btn" style="margin-top:8px" data-act="soon">${ic('plus')}Add folder</button></section>
+  <section class="panel"><h2>Updates</h2><p>New versions will come from GitHub</p><div class="row"><span>Version ${esc(L.app)}</span><button class="btn" data-act="soon">Check for updates</button></div></section>
   <section class="panel"><h2>Your data</h2><p>Remarks, categories and packs are saved in one file next to the app</p><code>library/state.json</code></section></div>
   <section class="panel"><h2>Categories</h2><p>Deleting a category keeps its skills</p><ul class="list">${cats().map(c=>`<li><div><b>${esc(c.name)}</b></div><button class="btn sq" data-act="editcat" data-id="${esc(c.id)}" aria-label="Rename ${esc(c.name)}">${ic('pen')}</button><button class="btn sq" data-act="delcat" data-id="${esc(c.id)}" aria-label="Delete ${esc(c.name)}">${ic('trash')}</button></li>`).join('')}</ul><button class="btn" style="margin-top:8px" data-act="newcat">${ic('plus')}New category</button></section></div></div>`}
 function lost(){$('#body').innerHTML='<div class="page"><div class="empty"><h2>That is not in your library</h2><p>It may have been renamed or removed.</p><a class="btn" href="#/">See all skills</a></div></div>'}
@@ -151,7 +168,9 @@ const A={
  newpack(){packDlg()},newpackwith(id){packDlg(null,[id])},editpack(id){packDlg(packs().find(p=>p.id===id))},topack:toPack,share(id){shareDlg(packs().find(p=>p.id===id))},
  delpack(id){const p=packs().find(x=>x.id===id);open(`Delete ${p.name}?`,`<p class="soft">The skills inside go back to their categories.</p><div class="d-f"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bad">Delete pack</button></div>`);onSubmit(()=>{S.packs=packs().filter(x=>x!==p);location.hash='#/packs';toast('Pack deleted')})},
  fav(id){const on=!S.fav.includes(id);S.fav=on?[...S.fav,id]:S.fav.filter(x=>x!==id);$$('[data-act=fav]').forEach(b=>b.dataset.id===id&&b.setAttribute('aria-pressed',on));save();side();if(!on&&route()[0]==='favourites')render(true)},
- copy(){copy($('#say').textContent,'Prompt copied. Paste it into Claude')},say(i){copy(SAY[i],'Copied. Paste it into Claude')},
+ forget(id){open(`Remove the card for ${id}?`,`<p class="soft">It leaves the gallery, your favourites and its pack. Your remarks are kept, and come back if you install the skill again.</p><div class="d-f"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bad">Remove card</button></div>`);
+  onSubmit(()=>{S.gone.push(id);S.fav=S.fav.filter(x=>x!==id);packs().forEach(p=>p.skills=p.skills.filter(x=>x!==id));take(L);location.hash='#/';toast('Card removed')})},
+ copy(){copy($('#say').textContent,'Prompt copied. Paste it into Claude')},say(i){copy(SAY[i],'Copied. Paste it into Claude')},setup(i){copy(setup(i),'Copied')},
  clip(){ui.clip=!ui.clip;render(true)},tag(t){ui.tag=ui.tag===t?'':t;render(true)},clear(){ui.q=ui.tag='';ui.clip=false;$('#q').value='';render(true)},
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b){e.preventDefault();A[b.dataset.act](b.dataset.id)}else if(e.target.id==='scrim'||e.target.closest('#side a'))document.body.classList.remove('open')});
@@ -164,7 +183,7 @@ document.addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA|SELECT/
 /* ---------- router ---------- */
 const LIST=['','themes','favourites','category','pack'];const scrolls={};let last='';
 function render(keep){stop();feeds=[];const [a='',b,c]=route(),m=$('#main'),y=m.scrollTop;
- ({'':()=>listPage('All skills',L.skills,{sub:[[L.skills,'skill'],[L.themes,'theme'],[packs(),'pack']].filter(([a])=>a.length).map(([a,n])=>`${a.length} ${n}${a.length>1?'s':''}`).join(', '),empty:'<h2>No skills found yet</h2><p>Install a skill into your .claude/skills folder, then reload this page.</p>'}),
+ ({'':()=>listPage('All skills',L.skills,{sub:[[L.skills,'skill'],[L.themes,'theme'],[packs(),'pack']].filter(([a])=>a.length).map(([a,n])=>`${a.length} ${n}${a.length>1?'s':''}`).join(', '),empty:'<h2>No skills found yet</h2><p>Install a skill into your .claude/skills folder and it shows up here by itself.</p>'}),
   themes:()=>listPage('Themes',L.themes,{sub:'Pick a look first. Each one opens the skill that makes it',isTheme:true}),
   favourites:()=>listPage('Favourites',S.fav.map(byId).filter(Boolean),{sub:'The skills you reach for most',empty:'<h2>No favourites yet</h2><p>Press the star on any skill to keep it here.</p><a class="btn" href="#/">See all skills</a>'}),
   category:()=>{const none=b==='none';if(!none&&!cats().some(x=>x.id===b))return lost();const it=shelf(b);listPage(none?'No category':catName(b),it,{sub:`${it.length} ${it.length===1?'skill':'skills'}`,empty:'<h2>No skills here yet</h2><p>Open any skill and change its category, or ask Claude to file one here.</p>'})},
@@ -173,7 +192,28 @@ function render(keep){stop();feeds=[];const [a='',b,c]=route(),m=$('#main'),y=m.
  m.scrollTop=keep?y:scrolls[location.hash]||0}
 addEventListener('hashchange',()=>{const [a,b]=route(),[p,q]=last.slice(2).split('/');ui.tag='';if(!LIST.includes(a||'')&&ui.q){ui.keep=ui.q;ui.q='';$('#q').value=''}side();render(a==='skill'&&p==='skill'&&b===decodeURIComponent(q||''));last=location.hash});
 $('#main').addEventListener('scroll',e=>{scrolls[location.hash]=e.target.scrollTop},{passive:true});
+
+/* ---------- live library ---------- */
+// Uses a fresh copy of the gallery: leaves out cards the user removed, and forgets that choice once the skill is back on disk.
+function take(g){const back=new Set(g.skills.filter(s=>!s.missing).map(s=>s.id));S.gone=S.gone.filter(id=>!back.has(id));
+ L={...g,skills:g.skills.filter(s=>!S.gone.includes(s.id))};L.themes=g.themes.filter(t=>byId(t.skill))}
+const list=a=>a.length>2?`${a.length} skills`:a.join(' and ');
+let stale=false, asking=false;
+// Never redraw under the user's hands: while a dialog is open or a remark is being typed, wait.
+function refresh(){if(dlg.open||document.activeElement?.matches('#note,#cat')){stale=true;return}stale=false;side();render(true)}
+async function check(){if(asking||document.hidden)return;asking=true;if(stale)refresh();
+ try{await saving;const {version,rev}=await fetch('/api/version').then(r=>r.json());let theirs=false;
+  if(rev!==(S.rev??0)&&!saveT&&!dlg.open){const t=await fetch('/api/state').then(r=>r.json());if(!saveT&&!dlg.open&&(t.rev??0)!==(S.rev??0)){combine(t);theirs=true}}
+  if(version!==L.version){const g=await fetch('/api/library').then(r=>r.json()),was=new Map(L.skills.map(s=>[s.id,!!s.missing]));take(g);
+   const added=L.skills.filter(s=>!s.missing&&was.get(s.id)!==false),lost=L.skills.filter(s=>s.missing&&was.get(s.id)===false).map(s=>s.id);
+   refresh();save();
+   if(theirs);else if(added.length)toast(added.length===1?`${added[0].id} added to ${homeName(added[0])}`:`${added.length} skills added`);
+   else if(lost.length)toast(`${list(lost)} removed from disk. Remarks kept`)}else if(theirs)refresh()}catch{}   // the server is off: try again at the next tick
+ asking=false}
+dlg.addEventListener('close',()=>stale&&setTimeout(refresh));
+document.addEventListener('focusout',e=>stale&&e.target.matches('#note,#cat')&&setTimeout(refresh,400));
+document.addEventListener('visibilitychange',check);setInterval(check,3000);
+
 (async()=>{try{[L,S]=await Promise.all([fetch('/api/library').then(r=>r.json()),fetch('/api/state').then(r=>r.json())])}catch{$('#main').innerHTML='<div class="empty"><h2>Skill Hunter is not running</h2><p>Start it again with “Start Skill Hunter.bat”, then reload this page.</p></div>';return}
- S={fav:[],notes:{},cat:{},...S};S.cats??=L.categories;S.packs??=L.packs;if(!SKINS.some(x=>x[0]===S.theme))S.theme='graphite';
- const once=new Set;S.packs.forEach(p=>p.skills=p.skills.filter(x=>!once.has(x)&&once.add(x)));wear(S.theme);await document.fonts.load('700 20px "Instrument Sans"');await document.fonts.load('400 20px "Instrument Sans"');await document.fonts.load('400 20px "JetBrains Mono"');
- $('#main').innerHTML=bar+'<div id="body"></div>';last=location.hash;side();render()})();
+ base=JSON.parse(JSON.stringify(S));tidy();const g=L;L={...g,skills:[],themes:[]};if(!S.met){S.met=g.skills.map(s=>s.id);save()}take(g);wear(S.theme);await document.fonts.load('700 20px "Instrument Sans"');await document.fonts.load('400 20px "Instrument Sans"');await document.fonts.load('400 20px "JetBrains Mono"');
+ $('#main').innerHTML=bar+'<div id="body"></div>';last=location.hash;side();render();const n=L.skills.filter(isNew).map(s=>s.id);if(n.length)toast(`New in your library: ${list(n)}`)})();

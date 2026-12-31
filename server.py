@@ -1,19 +1,15 @@
 """Skill Hunter local server. Python standard library only; listens on this PC only."""
 import json, mimetypes, os, re, sys, threading, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from scanner import scan
+from scanner import scan, version
+from store import LIB, ROOT, VERSION, locked, read_json, read_state, write_state
 
-ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
-LIB = Path(os.environ.get("SKILL_HUNTER_LIBRARY", ROOT / "library"))
-STATE = LIB / "state.json"          # remarks, favourites, categories and packs the user edits
 PORT = int(os.environ.get("SKILL_HUNTER_PORT", "4747"))
 HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 THEMES = {"graphite", "black", "slate", "moss", "cocoa", "light"}
-LOCK = threading.Lock()
 TYPES = {".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8", ".json": "application/json", ".woff2": "font/woff2", ".ttf": "font/ttf", ".mp4": "video/mp4"}
 
 
@@ -43,10 +39,17 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local_only(): return self.reply(403)
         path = unquote(urlsplit(self.path).path)
         if path == "/api/library":
-            if (LIB / "library.json").exists(): return self.send_file(LIB / "library.json", LIB)   # a hand-made library
-            return self.reply(200, json.dumps(scan(LIB), ensure_ascii=False).encode("utf-8"))
+            with locked(LIB): gallery = scan(LIB)
+            gallery["app"] = VERSION
+            gallery["connector"] = {"python": sys.executable, "file": str(ROOT / "connector.py"), "seen": read_json(LIB / "connector.json", {}).get("seen")}
+            return self.reply(200, json.dumps(gallery, ensure_ascii=False).encode("utf-8"))
+        if path == "/api/version":           # the open page asks every few seconds
+            return self.reply(200, json.dumps({"version": version(LIB), "rev": read_json(LIB / "state.json", {}).get("rev", 0)}).encode("utf-8"))
         if path == "/api/state":
-            return self.send_file(STATE, LIB) if STATE.exists() else self.reply(200, b"{}")
+            try:
+                with locked(LIB): state = read_state(LIB)
+            except ValueError: return self.reply(500)
+            return self.reply(200, json.dumps(state, ensure_ascii=False).encode("utf-8"))
         if path.startswith("/media/"): return self.send_file(LIB / "media" / path[7:], LIB / "media")
         if path in ("/", "/index.html"): return self.send_page()
         return self.send_file(WEB / path.lstrip("/"), WEB)
@@ -56,8 +59,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_page(self):
         """Sends the page already in the saved theme, so it never flashes another one."""
         page = (WEB / "index.html").read_text(encoding="utf-8")
-        try: theme = json.loads(STATE.read_text(encoding="utf-8")).get("theme")
-        except (OSError, ValueError): theme = None
+        theme = read_json(LIB / "state.json", {}).get("theme")
         if theme in THEMES: page = page.replace('data-theme="graphite"', f'data-theme="{theme}"', 1)
         self.reply(200, page.encode("utf-8"), TYPES[".html"])
 
@@ -71,12 +73,14 @@ class Handler(BaseHTTPRequestHandler):
         try: data = json.loads(body)
         except ValueError: return self.reply(400)
         if not isinstance(data, dict): return self.reply(400)
-        with LOCK:
-            LIB.mkdir(parents=True, exist_ok=True)
-            tmp = STATE.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-            os.replace(tmp, STATE)
-        self.reply(200, b"{}")
+        try:
+            with locked(LIB):
+                now = read_state(LIB)
+                if data.get("rev", 0) != now.get("rev", 0):       # Claude or another tab saved first: send that back to be combined
+                    return self.reply(409, json.dumps(now, ensure_ascii=False).encode("utf-8"))
+                rev = write_state(LIB, data)
+        except ValueError: return self.reply(500)
+        self.reply(200, json.dumps({"rev": rev}).encode("utf-8"))
 
     def send_file(self, file, base):
         file = file.resolve()

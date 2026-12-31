@@ -1,8 +1,8 @@
 # Your own data and working files
 library/
 research/
-tools/
 PLAN.md
+web/plan.html
 .tmp/
 .claude/
 

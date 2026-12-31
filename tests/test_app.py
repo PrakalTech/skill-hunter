@@ -1,5 +1,5 @@
 """Run with: python -m unittest discover tests"""
-import http.client, json, os, sys, tempfile, threading, unittest
+import http.client, json, os, shutil, sys, tempfile, threading, time, unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -28,6 +28,67 @@ class Scanner(unittest.TestCase):
         self.assertEqual((card["id"], card["what"]), ("hello", "Says hello"))
 
 
+class Live(unittest.TestCase):
+    """New, edited and removed skills, in a library of their own."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.lib, self.dir = root / "library", root / "skills"
+        self.lib.mkdir(); self.dir.mkdir()
+        self.config({"path": str(self.dir)})
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def config(self, *folders): (self.lib / "config.json").write_text(json.dumps({"folders": folders}), encoding="utf-8")
+
+    def add(self, name, text="Edits video clips."):
+        (self.dir / name).mkdir(parents=True, exist_ok=True)
+        (self.dir / name / "SKILL.md").write_text(f"---\nname: x\ndescription: {text}\n---\n", encoding="utf-8")
+
+    def card(self, name): return next((s for s in scanner.scan(self.lib)["skills"] if s["id"] == name), None)
+
+    def test_version_follows_changes(self):
+        codes = [scanner.version(self.lib)]
+        def changed():
+            codes.append(scanner.version(self.lib))
+            return codes[-1] != codes[-2]
+        self.assertFalse(changed())
+        self.add("zz-one"); self.assertTrue(changed())
+        scanner.scan(self.lib); self.assertFalse(changed())      # reading must not look like a change
+        self.add("zz-one", "Edits longer video clips."); self.assertTrue(changed())
+        (self.lib / "cards").mkdir(); (self.lib / "cards" / "zz-one.json").write_text("{}"); self.assertTrue(changed())
+        shutil.rmtree(self.dir / "zz-one"); self.assertTrue(changed())
+
+    def test_removed_skill_keeps_its_card(self):
+        self.add("zz-one"); first = self.card("zz-one")
+        self.assertNotIn("missing", first)
+        shutil.rmtree(self.dir / "zz-one"); gone = self.card("zz-one")
+        self.assertTrue(gone["missing"]); self.assertEqual(gone["what"], first["what"])
+        self.add("zz-one"); self.assertNotIn("missing", self.card("zz-one"))
+
+    def test_new_skill_is_dated_today_even_if_its_files_are_old(self):
+        scanner.scan(self.lib); self.add("zz-old"); os.utime(self.dir / "zz-old" / "SKILL.md", (1e9, 1e9))
+        self.assertEqual(self.card("zz-old")["added"], time.strftime("%Y-%m-%d"))
+
+    def test_own_text_wins_and_bad_values_are_ignored(self):
+        self.add("zz-one"); (self.lib / "cards").mkdir()
+        (self.lib / "cards" / "zz-one.json").write_text(json.dumps({"what": "Mine", "tags": "oops", "source": "javascript:alert(1)", "clip": {"src": 1}}), encoding="utf-8")
+        card = self.card("zz-one")
+        self.assertEqual((card["what"], card["tags"], card["source"], card["clip"]), ("Mine", [], "", None))
+        (self.lib / "cards" / "zz-one.json").write_text("{half", encoding="utf-8")
+        self.assertEqual(self.card("zz-one")["what"], "Edits video clips")
+
+    def test_hidden_skills_stay_out(self):
+        self.add("zz-one"); self.add("zz-two"); self.assertIsNotNone(self.card("zz-two"))
+        self.config({"path": str(self.dir), "hide": ["zz-two"]})
+        self.assertIsNone(self.card("zz-two")); self.assertIsNotNone(self.card("zz-one"))
+
+    def test_broken_config_or_folder_does_not_stop_the_gallery(self):
+        self.config(5, {"path": str(self.dir / "nope")}, {"path": str(self.dir), "pattern": "/bad"}, {"path": None})
+        self.assertIsInstance(scanner.scan(self.lib)["skills"], list)
+        (self.lib / "config.json").write_text("[]"); self.assertIsInstance(scanner.scan(self.lib)["skills"], list)
+
+
 class Server(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -46,10 +107,16 @@ class Server(unittest.TestCase):
 
     def test_page_and_library(self):
         self.assertEqual(self.ask("GET", "/")[0], 200)
-        self.assertIn("skills", json.loads(self.ask("GET", "/api/library")[1]))
+        gallery = json.loads(self.ask("GET", "/api/library")[1])
+        self.assertIn("skills", gallery)
+        self.assertEqual(json.loads(self.ask("GET", "/api/version")[1])["version"], gallery["version"])
 
     def test_saves_state_and_theme(self):
-        self.assertEqual(self.ask("PUT", "/api/state", json.dumps({"theme": "moss"}))[0], 200)
+        rev = json.loads(self.ask("GET", "/api/state")[1]).get("rev", 0)
+        code, body = self.ask("PUT", "/api/state", json.dumps({"theme": "moss", "rev": rev}))
+        self.assertEqual((code, json.loads(body)["rev"]), (200, rev + 1))
+        code, body = self.ask("PUT", "/api/state", json.dumps({"theme": "light", "rev": rev}))        # a page with an old copy
+        self.assertEqual((code, json.loads(body)["theme"]), (409, "moss"))
         self.assertIn(b'data-theme="moss"', self.ask("GET", "/")[1])
         self.assertEqual(self.ask("PUT", "/api/state", "[]")[0], 400)
 
