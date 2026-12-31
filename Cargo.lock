@@ -3344,7 +3344,7 @@ dependencies = [
 
 [[package]]
 name = "skill-hunter"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "rfd",
  "serde_json",
@@ -3358,7 +3358,7 @@ dependencies = [
 
 [[package]]
 name = "skill-hunter-connector"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde_json",
  "skill-hunter-core",
@@ -3367,7 +3367,7 @@ dependencies = [
 
 [[package]]
 name = "skill-hunter-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",

@@ -20,13 +20,13 @@ It needs Windows 10 or 11 (64-bit). No administrator password, and no Python or 
 Every release is built by GitHub from the source in this repository, not on someone's own PC. With the [GitHub command line tool](https://cli.github.com) you can prove that for the file you downloaded:
 
 ```sh
-gh attestation verify Skill-Hunter-1.0.0-setup.exe --repo PrakalTech/skill-hunter
+gh attestation verify Skill-Hunter-1.0.1-setup.exe --repo PrakalTech/skill-hunter
 ```
 
 Or compare its checksum with `SHA256.txt` in the release:
 
 ```powershell
-Get-FileHash .\Skill-Hunter-1.0.0-setup.exe
+Get-FileHash .\Skill-Hunter-1.0.1-setup.exe
 ```
 
 </details>

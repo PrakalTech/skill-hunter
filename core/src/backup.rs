@@ -330,16 +330,37 @@ fn merge(all: &mut Value, key: &str, new: &Value) {
 // ---------- bringing things back ----------
 fn library_of(ctx: &Ctx, commit: &str) -> Value { git(ctx, &["show", &format!("{commit}:library.json")], None).ok().and_then(|b| parse(&b).ok()).unwrap_or(json!({})) }
 
+/// The list of files with their sizes, and the library file, asked from GitHub without downloading the skills.
+fn listing(ctx: &Ctx, t: &str) -> Res<(BTreeMap<String, u64>, Value)> {
+    let repo = text(&config(ctx), "repo").to_string();
+    let (s, r) = api(ctx, t, "GET", &format!("/repos/{repo}/git/trees/main?recursive=1"), None)?;
+    if s == 404 || s == 409 { return Err("The backup is still empty".into()); }
+    if s != 200 { return Err(format!("GitHub answered with an error ({s}). Try again in a moment")); }
+    if r["truncated"] == true { // too many files for one answer: read a full copy instead
+        let head = fetch(ctx, t)?.ok_or("The backup is still empty")?;
+        return Ok((tree(ctx, &head)?.into_keys().map(|p| (p, 0)).collect(), library_of(ctx, &head)));
+    }
+    let rows: Vec<&Value> = r["tree"].as_array().into_iter().flatten().filter(|x| x["type"] == "blob").collect();
+    let saved = match rows.iter().find(|x| x["path"] == "library.json") {
+        Some(x) => {
+            let (_, b) = api(ctx, t, "GET", &format!("/repos/{repo}/git/blobs/{}", text(x, "sha")), None)?;
+            let data: String = text(&b, "content").split_whitespace().collect();
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data).ok().and_then(|d| parse(&d).ok()).ok_or("The backup could not be read")?
+        }
+        None => json!({}),
+    };
+    Ok((rows.iter().map(|x| (text(x, "path").to_string(), x["size"].as_u64().unwrap_or(0))).collect(), saved))
+}
+
 /// Everything in the backup, and what this PC has already.
 pub fn contents(ctx: &Ctx) -> Res<Value> {
-    let _one = BUSY.lock().map_err(|_| "Close Skill Hunter and start it again")?;
-    let t = token(ctx, false)?;
-    let head = fetch(ctx, &t)?.ok_or("The backup is still empty")?;
-    let (files, saved) = (tree(ctx, &head)?, library_of(ctx, &head));
+    let (files, saved) = listing(ctx, &token(ctx, false)?)?;
     let names: BTreeSet<&str> = files.keys().filter_map(|p| p.strip_prefix("skills/")?.split('/').next()).collect();
     let lib = Library::open(ctx)?;
     let rows: Vec<Value> = names.iter().map(|n| json!({"id": n, "what": saved["known"][*n]["what"], "remark": saved["notes"][*n], "have": lib.skills.iter().any(|s| text(s, "id") == *n && s["missing"] != true)})).collect();
-    Ok(json!({"skills": rows, "remarks": saved["notes"].as_object().map(Map::len).unwrap_or(0), "categories": saved["cats"].as_array().map(Vec::len).unwrap_or(0)}))
+    // The first restore on a PC downloads the whole backup; after that only what is new.
+    let here = git(ctx, &["rev-parse", "-q", "--verify", "refs/heads/main"], None).is_ok();
+    Ok(json!({"skills": rows, "size": if here { 0 } else { files.values().sum::<u64>() }, "remarks": saved["notes"].as_object().map(Map::len).unwrap_or(0), "categories": saved["cats"].as_array().map(Vec::len).unwrap_or(0)}))
 }
 
 fn write_skill(ctx: &Ctx, files: &Tree, id: &str, to: &Path) -> Res<()> {
@@ -357,7 +378,7 @@ fn write_skill(ctx: &Ctx, files: &Tree, id: &str, to: &Path) -> Res<()> {
 /// Puts the picked skills back. Skills that are on this PC already are left alone. With `cards`, remarks, categories, packs and demos come back too.
 pub fn restore(ctx: &Ctx, picks: &[String], cards: bool) -> Res<Value> {
     let _one = BUSY.lock().map_err(|_| "Close Skill Hunter and start it again")?;
-    let head = line(git(ctx, &["rev-parse", "refs/heads/main"], None).map_err(|_| "Look at the backup first")?);
+    let head = fetch(ctx, &token(ctx, false)?)?.ok_or("The backup is still empty")?;
     let (files, saved) = (tree(ctx, &head)?, library_of(ctx, &head));
     let (mut back, mut kept) = (vec![], vec![]);
     if cards {

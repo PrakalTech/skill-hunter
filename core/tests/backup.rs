@@ -32,6 +32,15 @@ fn hub() -> Hub {
                 let ok = Command::new("git").arg("--git-dir").arg(&r).args(["cat-file", "-e", "main:library.json"]).output().unwrap().status.success();
                 (if ok { 200 } else { 404 }, b"{}".to_vec())
             }
+            ("GET", "/repos/me/skill-hunter-backups/git/trees/main?recursive=1") => {
+                let out = Command::new("git").arg("--git-dir").arg(&r).args(["ls-tree", "-r", "-l", "-z", "main"]).output().unwrap().stdout;
+                let rows: Vec<Value> = String::from_utf8(out).unwrap().split('\0').filter_map(|l| { let (m, p) = l.split_once('\t')?; let m: Vec<&str> = m.split_whitespace().collect(); Some(json!({"path": p, "type": m[1], "sha": m[2], "size": m[3].parse::<u64>().unwrap()})) }).collect();
+                (200, json!({"tree": rows, "truncated": false}).to_string().into_bytes())
+            }
+            ("GET", u) if u.contains("/git/blobs/") => {
+                let data = Command::new("git").arg("--git-dir").arg(&r).args(["cat-file", "blob", u.rsplit('/').next().unwrap()]).output().unwrap().stdout;
+                (200, json!({"content": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data)}).to_string().into_bytes())
+            }
             _ => (404, b"{}".to_vec()),
         }
     });
