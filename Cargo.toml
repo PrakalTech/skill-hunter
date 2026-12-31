@@ -1,0 +1,23 @@
+[workspace]
+members = ["core", "connector", "app"]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+authors = ["Prakal"]
+repository = "https://github.com/PrakalTech/skill-hunter"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 1

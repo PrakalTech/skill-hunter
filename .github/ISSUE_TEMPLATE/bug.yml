@@ -1,0 +1,14 @@
+name: Something does not work
+description: Tell what happened, so it can be fixed
+labels: [bug]
+body:
+  - type: textarea
+    attributes: { label: What happened?, description: "What did you do, what did you expect, and what did you see?" }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Skill Hunter version, description: "Settings, Updates" }
+    validations: { required: true }
+  - type: input
+    attributes: { label: AI tool, description: "If it is about a connector: Claude, Codex, Antigravity…" }
+  - type: markdown
+    attributes: { value: "Please do not paste passwords, keys or private remarks." }

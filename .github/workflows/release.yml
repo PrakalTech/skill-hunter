@@ -1,0 +1,28 @@
+# Push a tag such as v1.0.1 to build the setup file from this source and publish it.
+name: Release
+on:
+  push: { tags: ['v*'] }
+permissions: { contents: write, id-token: write, attestations: write }
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: '${{ github.token }}', TAG: '${{ github.ref_name }}' }
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag must match the version in Cargo.toml
+        run: grep -q "^version = \"${TAG#v}\"" Cargo.toml
+      - run: cargo test --workspace --locked
+      - run: cargo install tauri-cli --version '^2' --locked
+      - name: Build the setup file
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: cargo tauri build --config release.conf.json
+      - name: Collect the files
+        run: node app/collect.mjs
+      - uses: actions/attest-build-provenance@v4
+        with: { subject-path: 'dist/*.exe' }
+      - name: Publish
+        run: gh release create "$TAG" dist/* --title "Skill Hunter ${TAG#v}" --notes-file "docs/releases/${TAG#v}.md"

@@ -1,0 +1,17 @@
+{
+  "build": {
+    "beforeBuildCommand": {
+      "script": "cargo build --release --locked -p skill-hunter-connector && node app/prepare.mjs",
+      "cwd": ".."
+    }
+  },
+  "bundle": {
+    "externalBin": [
+      "binaries/skill-hunter-connector"
+    ],
+    "createUpdaterArtifacts": true,
+    "resources": {
+      "binaries/THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt"
+    }
+  }
+}

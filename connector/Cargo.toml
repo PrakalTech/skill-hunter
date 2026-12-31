@@ -1,0 +1,15 @@
+[package]
+name = "skill-hunter-connector"
+description = "Local MCP server that lets AI tools use the Skill Hunter library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde_json = "1.0.158"
+skill-hunter-core = { version = "1.0.0", path = "../core" }
+
+[dev-dependencies]
+tempfile = "3.27.0"

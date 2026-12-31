@@ -2,9 +2,10 @@
 library/
 research/
 PLAN.md
-web/plan.html
 .tmp/
 .claude/
 
-__pycache__/
-*.pyc
+target/
+app/binaries/
+app/gen/
+dist/

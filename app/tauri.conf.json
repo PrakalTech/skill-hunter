@@ -1,0 +1,66 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Skill Hunter",
+  "mainBinaryName": "skill-hunter",
+  "identifier": "io.github.prakaltech.skillhunter",
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'",
+      "capabilities": []
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "Prakal",
+    "homepage": "https://github.com/PrakalTech/skill-hunter",
+    "copyright": "MIT License",
+    "category": "Productivity",
+    "shortDescription": "A gallery for your AI skills",
+    "longDescription": "See what each of your AI skills makes, find the right one, and let every AI tool on your PC use the same library.",
+    "licenseFile": "../LICENSE",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "skillpack"
+        ],
+        "name": "Skill Hunter pack",
+        "description": "Skill Hunter pack",
+        "role": "Viewer"
+      }
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "windows/hooks.nsh",
+        "languages": [
+          "English"
+        ]
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZCREUxQTkzMTA0NDI4QUQKUldTdEtFUVFreHJlK3dnbHhEVkhQd290c3J3bjVVSVpGVkdHT3dUVGNRQSt3QW1iZ0p1NGZzVTUK",
+      "endpoints": [
+        "https://github.com/PrakalTech/skill-hunter/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}
