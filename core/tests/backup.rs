@@ -7,6 +7,9 @@ use std::fs;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
+/// One program makes one backup at a time, so these tests take turns.
+static TURN: Mutex<()> = Mutex::new(());
+
 struct Hub { api: String, remote: tempfile::TempDir, private: Arc<Mutex<bool>> }
 
 fn hub() -> Hub {
@@ -48,6 +51,7 @@ fn remote(h: &Hub, args: &[&str]) -> String { String::from_utf8_lossy(&Command::
 
 #[test]
 fn everything_comes_back_on_a_new_pc() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let h = hub();
     let a = pc(&h);
     let d = a.add("eyes", "Watches videos.");
@@ -110,6 +114,7 @@ fn everything_comes_back_on_a_new_pc() {
 
 #[test]
 fn a_public_repository_gets_nothing() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let h = hub();
     let a = pc(&h);
     a.add("eyes", "Watches videos.");
